@@ -25,7 +25,7 @@ already knew. The automated checks catch problems such as missing word coverage
 and incorrect line references. Review the meaning of glosses and the accuracy
 of grammar notes against the passage before handing out the clean student copy.
 
-### How well do the settings work?
+### Supported Periods and Dialects
 
 The examples below describe the testing documented so far. Most measured
 results concern **how well the vocabulary and spelling rules match the text**.
