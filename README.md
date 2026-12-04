@@ -1,87 +1,123 @@
-# Latin Reader
+# Latin and Greek Reader
 
-Turns a passage of Latin into a student-facing reader page in the Pharr format:
-the text at the top, glosses for the words a student will not know in the
-middle, grammar notes at the bottom. Modelled on the readers of Clyde Pharr and
-Geoffrey Steadman.
+Turn a Latin or ancient Greek passage into a classroom handout in the Pharr
+format: the source text at the top, vocabulary glosses in the middle, and
+grammar notes at the bottom. Paste a passage from your chosen edition and tell
+the assistant who will read it. The skill can produce a printable student
+copy and a separate review copy for you.
 
-Handles classical, late, medieval and Renaissance Latin, at three levels of
-reader, and produces print-ready single-sheet PDFs.
+### Choose a student tier
 
-Greek support includes Attic, Koine, Ionic, and Homeric profiles, vocabulary data, and shared checking/rendering tools. See `references/greek.md` for limitations.
+- **Novice (`novice`)** — For students who have finished introductory grammar
+  and are starting continuous reading. Use shorter passages, more vocabulary
+  help, and brief notes on essential constructions.
+- **Reader (`reader`)** — For students who can follow continuous prose.
+  Give them longer passages and focus the notes on idiom and difficult syntax.
+- **Scholar (`scholar`)** — For advanced readers who benefit from deeper
+  linguistic, textual, or literary notes where the passage warrants them.
 
-**Start here:** `SKILL.md` is the operating instruction. `references/options.md`
-is a one-page summary of every setting, written for an assistant meeting this
-package cold.
+**Review mode** flags entries that warrant a closer look and explains why
+they were flagged. It also shows what vocabulary the skill assumed students
+already knew. The automated checks catch problems such as missing word coverage
+and incorrect line references. Review the meaning of glosses and the accuracy
+of grammar notes against the passage before handing out the clean student copy.
 
----
+### How well do the settings work?
 
-## What it actually needs
+The examples below describe the testing documented so far. Most measured
+results concern **how well the vocabulary and spelling rules match the text**.
+Expect to review the glosses and notes at every setting.
 
-The one hard requirement is **the ability to run Python**. The format the
-package is wrapped in matters much less than people expect.
-
-| Component | Needs |
+| Language and setting | Evidence so far and what to watch for |
 |---|---|
-| Everything except PDF output | Python 3, standard library only |
-| `render_pdf.py` | `reportlab` |
-| `build_reader.py` merging | `pypdf` |
-| `import_cms_list.py` | the `pdftotext` binary, once |
+| Latin · Classical (`classical`) | The default and a good starting point for standard classical spelling. Development examples include Tacitus and Vergil. Review unusual senses, dense syntax, and poetry. |
+| Latin · Preclassical (`preclassical`) | Tested on Plautus. The forms table improves matching, but unusual inflections, early vocabulary, and metre still need careful review. Test more authors and genres before relying on it broadly. |
+| Latin · Late (`late`) | Uses the same spelling rules and vocabulary supplement as Medieval. Vulgate passages provide some evidence for biblical Latin. More testing is needed across late antique and patristic authors. |
+| Latin · Medieval (`medieval`) | Tested on the *Gesta Francorum*, with a dedicated CMS vocabulary supplement. Check texts with substantially different spelling or specialised vocabulary. |
+| Latin · Renaissance (`renaissance`) | Uses the Classical spelling and vocabulary settings. Those matched well on a sample from Lhomond, a later Neo-Latin author. More testing on Renaissance authors is needed. |
+| Latin · Contemporary (`contemporary`) | A small, hand-built supplement improved matching on a *Nuntii Latini* passage. New terms and other subject areas need more testing and refinement. |
+| Greek · Attic (`attic`) | A worked *Anabasis* page and vocabulary checks on Xenophon give a starting point for Attic prose. More testing across authors and verse is needed. |
+| Greek · Koine (`koine`) | Vocabulary matching tested on John and Hebrews. The evidence is strongest for New Testament Greek. Check other genres and any forms the tool may have treated as already known. |
+| Greek · Ionic (`ionic`) | Includes spelling rules and attested forms drawn from Herodotus. It needs more testing on complete handouts and across Ionic authors. |
+| Greek · Homeric (`homeric`) | Early tests on the opening of the *Iliad* found many unmatched forms. This remains one of the settings most in need of testing and refinement. Check epic vocabulary, forms, and metre closely. |
 
-`render_page.py` produces the same page as Markdown with no dependencies at
-all, so a system with Python but no `reportlab` still works end to end.
-
-Without any code execution the skill degrades to a style guide: an assistant can
-still follow the format and the tier rules from `SKILL.md` and the references,
-but nothing is checked and nothing is typeset. Given that the verification is
-most of the value here, that is a real loss rather than a minor one.
+The [Latin vocabulary notes](references/vocabulary-lists.md),
+[spelling notes](references/orthography.md), and [Greek notes](references/greek.md)
+give the examples and their limits. See [student tiers](references/tiers.md)
+for more help choosing a level.
 
 ---
 
-## Installing it
+## What you need
+
+- An assistant that can use the skill files and run Python 3. Give it the
+  [complete skill download](latin-greek-reader.skill) so it has the vocabulary,
+  fonts, and checking tools in their original folders.
+- The Latin or Greek passage you want students to read, and an idea of their
+  reading level.
+
+Python’s standard library is enough for the checks and a **Markdown** handout.
+For **PDF**, the environment needs `reportlab`. Add `pypdf` for assembling
+multiple pages or rendering a standalone vocabulary list. If PDF setup is
+unavailable, ask for Markdown. An assistant without Python can still draft a
+reader in the same format, but it cannot run the checks or the PDF renderer.
+
+---
+
+## Installation
 
 ### Codex
 
-Install the complete `latin-greek-reader/` directory into your personal Codex skills folder, keeping its subdirectories intact. Invoke `$latin-greek-reader` or request an annotated Latin or Greek reader.
+Install the complete `latin-greek-reader/` directory in your personal skills
+folder. Keep the included folders together. Then invoke `$latin-greek-reader`
+or ask for an annotated Latin or Greek reader.
 
-### Claude (Skills)
+### Claude
 
-Upload the folder or the `.skill` zip. `SKILL.md` is discovered automatically.
-Nothing else to do.
+Upload the [`.skill` file](latin-greek-reader.skill) through Claude's Skills
+interface. Then ask for a reader using the example below.
 
-### A Custom GPT
+### Custom GPT or another assistant that can run Python
 
-1. Paste `INSTRUCTIONS.md` into the Configure → Instructions field. It is
-   written to fit the character limit and to stand alone.
-2. Make the complete skill archive available to Code Interpreter, preserving its directory layout.
-3. Enable Code Interpreter and follow the extraction/setup guidance in `INSTRUCTIONS.md`.
+For a Custom GPT, paste [`INSTRUCTIONS.md`](INSTRUCTIONS.md) into **Configure →
+Instructions** and enable **Code Interpreter**. Make the complete skill archive
+available in the session so the assistant can extract it. Keep the folders
+intact because Latin and Greek use some of the same filenames. For other
+assistants, use the same instructions if the assistant can access the archive
+and run Python.
 
-Do not upload the data as flat individual files: Latin and Greek reuse filenames. Knowledge retrieval alone may not expose executable files to Code Interpreter.
+### Running the scripts yourself
 
-### A Gemini Gem, or any assistant with a system prompt and file upload
-
-Same as the Custom GPT: `INSTRUCTIONS.md` as the system prompt, the rest as
-attachments, code execution on.
-
-### A coding agent, or a local checkout
-
-Point it at the folder. `SKILL.md` and `references/options.md` are enough.
+From the extracted skill directory, install the PDF dependencies if needed.
 
 ```bash
-pip install reportlab pypdf
+python -m pip install reportlab pypdf
 ```
+
+[Skill instructions](SKILL.md) and the [options reference](references/options.md)
+describe the commands and file formats.
 
 ---
 
-## First run
+## Try your first handout
+
+Paste a short passage and name its author or edition if you know it. For
+example, you could ask:
+
+> Make a one-page reader for students who have finished introductory Latin.
+> Use the classical setting and the novice tier. Give me a teacher review copy
+> and a printable student copy. Here is the passage …
+
+Read the review copy alongside your source. Pay particular attention to any
+flagged entries, glosses whose meaning depends on context, and grammar notes
+students will rely on. Once you’re happy with the page, hand out the clean copy.
+
+If you prefer the command line, you can preview the difficulty and suggested
+page length before making a handout.
 
 ```bash
 python scripts/plan_chunks.py passage.txt --tier novice
 ```
-
-That reports the passage's difficulty and how many lines belong on a page, and
-needs nothing but the text. It is the cheapest way to confirm the package works
-and to see whether a passage suits the reader you have in mind.
 
 ---
 
