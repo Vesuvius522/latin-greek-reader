@@ -15,6 +15,9 @@ copy and a separate review copy for you.
   Give them longer passages and focus the notes on idiom and difficult syntax.
 - **Scholar (`scholar`)** — For advanced readers who benefit from deeper
   linguistic, textual, or literary notes where the passage warrants them.
+  Notes that make claims about editions, manuscript readings, or scholarship
+  cite their sources on the student handout. Unverified claims are flagged for
+  the teacher to check. See [how Scholar handles citations](references/tiers.md#citation-at-scholar).
 
 **Review mode** flags entries that warrant a closer look and explains why
 they were flagged. It also shows what vocabulary the skill assumed students
