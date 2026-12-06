@@ -30,10 +30,15 @@ from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import letter, A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase import pdfmetrics, ttfonts
 from reportlab.pdfbase.ttfonts import TTFont
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verify_page import breaks_mid_sentence, opens_mid_sentence  # noqa: E402
+from note_headings import punctuate_heading  # noqa: E402
+from pos_labels import display_pos
+from principal_parts import display_parts, placeholder_legend  # noqa: E402
+from verify_page import (  # noqa: E402
+    breaks_mid_sentence, opens_mid_sentence, quoted_verse_rows, note_selection_problem,
+)
 
 from reportlab.platypus import (
     BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer, Table, TableStyle,
@@ -129,6 +134,10 @@ def make_styles(font, text_size, app_size):
             "verse", fontName=font, fontSize=text_size,
             leading=text_size * 1.45, alignment=TA_LEFT,
             leftIndent=text_size * 1.6, firstLineIndent=-text_size * 1.6),
+        "quoted_verse": ParagraphStyle(
+            "quoted_verse", fontName=font, fontSize=text_size,
+            leading=text_size * 1.45, alignment=TA_LEFT,
+            leftIndent=text_size * 2.8, firstLineIndent=-text_size * 1.6),
         "lineno": ParagraphStyle(
             "lineno", fontName=font, fontSize=text_size * 0.72,
             leading=text_size * 1.45, textColor=colors.HexColor("#777777"),
@@ -165,17 +174,20 @@ def make_styles(font, text_size, app_size):
 
 
 def esc(s):
-    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    text = str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # The bundled Cardo faces do not have U+2220. For this verified gap use
+    # the standard PDF Symbol face, leaving neighboring letters in Cardo.
+    return text.replace("∠", '<font name="Symbol">∠</font>')
 
 
 def vocab_entry(e, student, font):
     head = f"<b>{esc(e.get('headword',''))}</b>"
-    parts = e.get("principal_parts")
+    parts = display_parts(e, student)
     if parts:
         head += f", {esc(parts)}"
-    pos = e.get("pos", "")
+    pos = display_pos(e.get("pos"))
     if pos:
-        head += f" <i>{esc(pos[:4])}.</i>"
+        head += f" <i>{esc(pos)}</i>"
     if e.get("final_gloss"):
         head += "\u00b0"          # last time this word is glossed
     body = esc(e.get("gloss", ""))
@@ -187,8 +199,8 @@ def vocab_entry(e, student, font):
 
 def note_entry(n, student):
     head = f"<b>{n.get('line')}</b> <b>{esc(n.get('anchor',''))}</b>"
-    con = n.get("construction")
-    body = f"<i>{esc(con)}.</i> " if con else ""
+    con = punctuate_heading(n.get("construction"))
+    body = f"<i>{esc(con)}</i> " if con else ""
     body += esc(n.get("text", ""))
 
     # A citation goes on the STUDENT page, not only the review copy. The
@@ -275,7 +287,7 @@ def rule(width, space_before=5, space_after=4, weight=0.4, shade="#999999"):
     return t
 
 
-def build_list_story(page, font, width, text_size, app_size, avail):
+def build_list_story(page, font, width, text_size, app_size, avail, student=False):
     """Front matter, glossary and grammar appendix: a title, a line of
     instruction, and the words in two columns. No text band and no notes, so it
     shares the column machinery and nothing else.
@@ -295,10 +307,10 @@ def build_list_story(page, font, width, text_size, app_size, avail):
     items = []
     for e in page.get("entries", []):
         head = f"<b>{esc(e.get('headword',''))}</b>"
-        if e.get("principal_parts"):
-            head += f", {esc(e['principal_parts'])}"
-        if e.get("pos"):
-            head += f" <i>{esc(e['pos'][:4])}.</i>"
+        if parts := display_parts(e, student):
+            head += f", {esc(parts)}"
+        if pos := display_pos(e.get("pos")):
+            head += f" <i>{esc(pos)}</i>"
         gl = esc(e.get("gloss", "") or "")
         line = f"{head}: {gl}" if gl else head
         pages = e.get("pages") or []
@@ -342,7 +354,9 @@ def build_list_story(page, font, width, text_size, app_size, avail):
     return story
 
 
-def build_story(page, student, font, width, text_size, app_size):
+def build_story(page, student, font, width, text_size, app_size, *,
+                include_review_tail=True, has_previous_page=False,
+                has_next_page=False, chapter_opener=False):
     st = make_styles(font, text_size, app_size)
     story = []
 
@@ -372,7 +386,7 @@ def build_story(page, student, font, width, text_size, app_size):
     # pass guarantees happens only at a chapter break. No extra field needed.
     lines = page.get("lines", [])
     chapter = page.get("chapter")
-    if chapter is not None and lines and lines[0].get("n") == 1:
+    if chapter is not None and lines and (lines[0].get("n") == 1 or chapter_opener):
         label = page.get("chapter_title") or f"Chapter {chapter}"
         story.append(Spacer(1, 2))
         story.append(Paragraph(esc(label), st["chapter"]))
@@ -383,7 +397,7 @@ def build_story(page, student, font, width, text_size, app_size):
     # Without a marker the page reads as complete, and a reader who cannot find
     # the main verb concludes they have misparsed rather than that it is
     # overleaf.
-    if opens_mid_sentence(page):
+    if has_previous_page and opens_mid_sentence(page):
         story.append(Paragraph(
             "\u2026 continued from the previous page", st["carry"]))
 
@@ -394,13 +408,36 @@ def build_story(page, student, font, width, text_size, app_size):
     # burden. Marking note-anchored lines as well was tried and abandoned: it
     # produced irregular sequences like 1, 5, 6, 7, 9 that read as noise.
     num_w = 22
-    marked = {l["n"] for l in lines if l["n"] % 5 == 0}
+    number_all = page.get("line_numbering") == "all"
+    marked = {l["n"] for l in lines if number_all or l["n"] % 5 == 0 or l.get("parts")}
     if lines:
         marked.add(lines[0]["n"])          # one number to orient from
+        # The gutter must not wrap three-digit and longer edition numbers.
+        number_style = st["lineno"]
+        num_w = max(num_w, 9 + max(pdfmetrics.stringWidth(str(n), number_style.fontName,
+                                                        number_style.fontSize) for n in marked))
     body = st["verse"] if page.get("form") == "verse" else st["text"]
-    rows = [[Paragraph(str(l["n"]) if l["n"] in marked else "", st["lineno"]),
-             Paragraph(esc(l.get("text", "")), body)]
-            for l in lines]
+    rows, keep_with_verse = [], []
+    quoted = quoted_verse_rows(page)
+    for i, line in enumerate(lines):
+        cue_start = len(rows)
+        for field in ("stanza", "speaker"):
+            if label := line.get(field):
+                rows.append(["", Paragraph(esc(label), st["band"])])
+        if cue_start < len(rows):
+            keep_with_verse.append(("NOSPLIT", (0, cue_start), (-1, len(rows))))
+        content = esc(line.get("text", ""))
+        if parts := line.get("parts"):
+            # One row per metrical line: its two voices cannot split over sheets.
+            cue = st["band"]
+            def speech(part):
+                if not (label := part.get("speaker")):
+                    return esc(part["text"])
+                return (f'<font name="{cue.fontName}" size="{cue.fontSize}">{esc(label)}:</font>'
+                        f'&#160;&#160;{esc(part["text"])}')
+            content = "<br/>".join(speech(part) for part in parts)
+        rows.append([Paragraph(str(line["n"]) if line["n"] in marked else "", st["lineno"]),
+                     Paragraph(content, st["quoted_verse"] if i in quoted else body)])
     txt = Table(rows, colWidths=[num_w, width - num_w])
     txt.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -409,29 +446,44 @@ def build_story(page, student, font, width, text_size, app_size):
         ("RIGHTPADDING", (1, 0), (1, -1), 0),
         ("TOPPADDING", (0, 0), (-1, -1), 0),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
-    ]))
+    ] + keep_with_verse))
     story.append(txt)
 
     # --- continuation out ---
-    if breaks_mid_sentence(page):
+    # No outgoing label on the last reading page, even if the source
+    # is unpunctuated or resumes outside this selection.
+    if has_next_page and breaks_mid_sentence(page):
         story.append(Paragraph(
             "the sentence continues on the next page \u2192", st["carryr"]))
 
     # --- vocabulary band ---
     vocab = page.get("vocabulary", [])
     if vocab:
-        story.append(rule(width, weight=0.9, shade="#555555"))
-        story.append(Paragraph("VOCABULARY", st["band"]))
+        divider = rule(width, weight=0.9, shade="#555555")
+        heading = Paragraph("VOCABULARY", st["band"])
+        story.extend((divider, heading))
+        if not student and (legend := placeholder_legend(vocab)):
+            legend_line = Paragraph(esc(legend), st["carry"])
+            divider.keepWithNext = heading.keepWithNext = legend_line.keepWithNext = 1
+            story.append(legend_line)
         story.append(two_column(
             [vocab_entry(e, student, font) for e in vocab], st["app"], width))
 
     # --- notes band ---
     notes = page.get("notes", [])
     if notes:
-        story.append(rule(width))
-        story.append(Paragraph("NOTES", st["band"]))
-        story.append(two_column(
-            [note_entry(n, student) for n in notes], st["app"], width))
+        divider = rule(width)
+        heading = Paragraph("NOTES", st["band"])
+        if not student:
+            # The two-column table currently moves as a unit. On a flowing
+            # teacher copy its heading and rule must move with it. Student
+            # sizing and the contents of the notes table are unchanged.
+            divider.keepWithNext = heading.keepWithNext = 1
+        story.extend((divider, heading, two_column(
+            [note_entry(n, student) for n in notes], st["app"], width)))
+
+    if not student and not include_review_tail:
+        return story
 
     # Candidates weighed and passed over, on the review copy only. A teacher can
     # disagree with a selection they can see and cannot disagree with an absence
@@ -492,7 +544,7 @@ def build_story(page, student, font, width, text_size, app_size):
         mark = ", ".join(str(f) for f in flagged) if flagged else "nothing flagged"
         story.append(Paragraph(
             f"<b>Check before use:</b> {esc(mark)}. Senses, morphology, and "
-            f"grammatical claims are unverified and need a Latinist's eye. {credit}",
+            f"grammatical claims still need expert review. {credit}",
             st["foot"]))
     else:
         story.append(Paragraph(credit, st["foot"]))
@@ -512,6 +564,57 @@ def measure(story, width, height):
     return total
 
 
+def fit_review_tail(page, story, used, font, width, height, text_size, spec,
+                    **page_context):
+    """Try a modest adjustment only for a near-fit review whose tail spills."""
+    if used <= height or used > height + 48:
+        return story, None
+    ratio = spec["app_ratio"]
+    body = build_story(page, False, font, width, text_size,
+                       round(text_size * ratio, 1), include_review_tail=False,
+                       **page_context)
+    if measure(body, width, height) > height:
+        return story, None
+    # Try the smallest adjustment first, never more than 1 point. The normal
+    # tier minimum still applies. Keep the original when a tidy fit is elusive.
+    for quarter_pt in range(1, 5):
+        candidate = text_size - quarter_pt / 4
+        if candidate < spec["min"]:
+            break
+        fitted = build_story(page, False, font, width, candidate,
+                             round(candidate * ratio, 1), **page_context)
+        if measure(fitted, width, height) <= height:
+            return fitted, candidate
+    return story, None
+
+
+def build_with_unicode_cmap(doc, story):
+    """Write valid Unicode mappings for copy/paste, search, and assistive tools.
+
+    Some ReportLab versions write supplementary characters as a bare integer
+    in the TrueType ToUnicode map (e.g. <10175>). PDF expects UTF-16BE code
+    units (<D800DD75>). The embedded glyph itself is already correct.
+    Scope the compatibility fix to serialization; leave other mappings and
+    versions that already write UTF-16BE unchanged.
+    """
+    original = ttfonts.makeToUnicodeCMap
+
+    def utf16_cmap(fontname, subset):
+        cmap = original(fontname, subset)
+        for index, codepoint in enumerate(subset):
+            if 0xFFFF < codepoint <= 0x10FFFF:
+                old = f"<{index:02X}> <{codepoint:04X}>"
+                encoded = chr(codepoint).encode("utf-16-be").hex().upper()
+                cmap = cmap.replace(f"\n{old}\n", f"\n<{index:02X}> <{encoded}>\n")
+        return cmap
+
+    ttfonts.makeToUnicodeCMap = utf16_cmap
+    try:
+        doc.build(list(story))
+    finally:
+        ttfonts.makeToUnicodeCMap = original
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("page", type=Path)
@@ -519,8 +622,7 @@ def main():
     ap.add_argument("--student", action="store_true",
                     help="the printable classroom page: one sheet, no review markers")
     ap.add_argument("--review", action="store_true",
-                    help="teacher review copy: flags shown, multiple pages allowed, "
-                         "never fit-constrained")
+                    help="teacher review copy: flags shown, multiple pages allowed")
     ap.add_argument("--a4", action="store_true", help="A4 instead of US Letter")
     ap.add_argument("--write-fill", action="store_true",
                     help="record the measured fill back into the page JSON, so "
@@ -533,6 +635,15 @@ def main():
     ap.add_argument("--autofit", action="store_true",
                     help="set at the tier's target size, shrinking toward its "
                          "minimum only if the page would otherwise overflow")
+    ap.add_argument("--chapter-opener", action="store_true",
+                    help="show the chapter title at a noninitial edition-line number")
+    adjacent = ap.add_mutually_exclusive_group()
+    adjacent.add_argument("--end-of-handout", action="store_true",
+                          help="omit outgoing page cues (the standalone default)")
+    adjacent.add_argument("--has-next-reading-page", action="store_true",
+                          help="allow an outgoing cue when assembling with a next reading page")
+    ap.add_argument("--has-previous-reading-page", action="store_true",
+                    help="allow an incoming cue when assembling with a previous reading page")
     args = ap.parse_args()
 
     if args.student and args.review:
@@ -545,8 +656,11 @@ def main():
             "copy must never constrain the student page's layout or pacing."
         )
 
-    font = register_font()
     page = json.loads(args.page.read_text(encoding="utf-8"))
+    if problem := note_selection_problem(page):
+        print(f"FAIL  [note-selection] {problem}")
+        return 1
+    font = register_font()
     pagesize = A4 if args.a4 else letter
     m = args.margin * inch
     fw, fh = pagesize[0] - 2 * m, pagesize[1] - 2 * m
@@ -556,17 +670,31 @@ def main():
     text_size = args.text_size if args.text_size else spec["target"]
     app_size = args.app_size if args.app_size else round(text_size * spec["app_ratio"], 1)
     is_list = page.get("kind") == "vocabulary-list"
+    chapter_opener = args.chapter_opener or (
+        page.get("line_number_origin") == "edition" and page.get("page") == 1)
+    page_context = dict(
+        has_previous_page=args.has_previous_reading_page,
+        has_next_page=args.has_next_reading_page,
+        chapter_opener=chapter_opener,
+    )
     if is_list:
-        story = build_list_story(page, font, fw, text_size, app_size, avail=fh)
+        story = build_list_story(page, font, fw, text_size, app_size, avail=fh, student=args.student)
     else:
-        story = build_story(page, args.student, font, fw, text_size, app_size)
+        story = build_story(page, args.student, font, fw, text_size, app_size,
+                            **page_context)
     used = measure(story, fw, fh)
 
     if args.review:
         # The review copy is a working document. It may run to as many pages as
         # the flag reasons need, and it takes no part in sizing the student
         # page: pacing is set by what a student can absorb, never by how much
-        # commentary a teacher wants beside it.
+        # commentary a teacher wants beside it. A small review-only adjustment
+        # can prevent a nearly empty extra sheet without hiding any material.
+        adjusted = None
+        if not is_list and args.text_size is None and args.app_size is None:
+            story, adjusted = fit_review_tail(
+                page, story, used, font, fw, fh, text_size, spec,
+                **page_context)
         doc = BaseDocTemplate(str(args.out), pagesize=pagesize,
                               leftMargin=m, rightMargin=m,
                               topMargin=m, bottomMargin=m,
@@ -576,9 +704,11 @@ def main():
                                      leftPadding=0, rightPadding=0,
                                      topPadding=0, bottomPadding=0)])])
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        doc.build(list(story))
+        build_with_unicode_cmap(doc, story)
         print(f"Wrote {args.out} (review copy)")
-        print("Not fit-constrained: may run to several pages, by design.")
+        if adjusted is not None:
+            print(f"Review text {adjusted:g}pt to keep the review details with the passage.")
+        print("May run to several pages when the review needs the space.")
         return 0
 
     # A list paginates, so shrinking type to make it fit is pointless — it
@@ -591,7 +721,8 @@ def main():
         while used > fh and text_size - 0.25 >= floor:
             text_size -= 0.25
             app_size = round(text_size * spec["app_ratio"], 1)
-            story = build_story(page, args.student, font, fw, text_size, app_size)
+            story = build_story(page, args.student, font, fw, text_size, app_size,
+                                **page_context)
             used = measure(story, fw, fh)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -602,7 +733,7 @@ def main():
         id="single", frames=[Frame(m, m, fw, fh, id="body",
                                    leftPadding=0, rightPadding=0,
                                    topPadding=0, bottomPadding=0)])])
-    doc.build(list(story))
+    build_with_unicode_cmap(doc, story)
 
     pct = used / fh * 100
     if args.write_fill and not is_list:

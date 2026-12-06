@@ -108,6 +108,52 @@ PERIODS = {
 }
 
 
+# Learned medieval Greek is not medieval Latin. An Attic-oriented starting
+# profile suits an Atticising historian, without claiming a Byzantine lexicon
+# or modelling vernacular, documentary, or regional Greek.
+GREEK_MEDIEVAL = {
+    "orthography": "attic",
+    "lists": ["attic_core.tsv"],
+    "note": ("Learned Byzantine Greek: using Attic matching and core vocabulary "
+             "as a starting point, not a dedicated Byzantine list. Review the "
+             "glosses or override the assumed lists for your readers."),
+}
+
+
+# Greek printed poetry is not Humanist Latin. Until there is a suitable
+# regional baseline, keep Greek matching and disclose the Attic fallback.
+GREEK_RENAISSANCE = {
+    "orthography": "attic",
+    "lists": ["attic_core.tsv"],
+    "note": ("Early modern Greek: using Greek matching and Attic core "
+             "vocabulary as a starting point, not a vernacular or regional "
+             "wordlist. Review the glosses or supply a reader's assumed lists."),
+}
+
+
+# The date selects the later Greek workflow, not a historical lexicon.
+# A conservative Greek baseline is preferable to Latin tokenization. Keep
+# period supplements empty rather than implying that an Attic list is modern.
+GREEK_CONTEMPORARY = {
+    "orthography": "attic",
+    "lists": [],
+    "note": ("Later Greek: using Greek spelling matching and the default "
+             "Greek core, not a modern or regional lexicon. Review the glosses "
+             "or supply the vocabulary your readers know."),
+}
+
+
+def _period_spec(period, language):
+    if language == "greek":
+        if period == "medieval":
+            return GREEK_MEDIEVAL
+        if period == "renaissance":
+            return GREEK_RENAISSANCE
+        if period == "contemporary":
+            return GREEK_CONTEMPORARY
+    return PERIODS[period]
+
+
 def lists_for(period, tier, language="latin"):
     """Which core lists a reader at this tier, on a text of this period, knows.
 
@@ -138,7 +184,7 @@ def lists_for(period, tier, language="latin"):
     """
     if period is None:
         return [], []
-    spec = PERIODS[period]
+    spec = _period_spec(period, language)
     if tier == "bridge":       # pre-rename alias
         tier = "novice"
     if tier == "novice":
@@ -163,11 +209,11 @@ def lists_for(period, tier, language="latin"):
                 f"ordinary {period} vocabulary as unfamiliar. See "
                 f"references/vocabulary-lists.md.")
     if tier == "novice" and spec["lists"]:
+        core_language = "Greek" if language == "greek" else "Latin"
         warnings.append(
-            f"tier 'novice' on a {period} text keeps the classical core, because "
-            f"a novice reader's vocabulary comes from a classical grammar "
-            f"sequence. Expect a heavy vocabulary section. If these students "
-            f"learned {period} Latin from the start, set 'assumes' on the page.")
+            f"tier 'novice' keeps the DCC {core_language} core for '{period}' "
+            f"without adding the {period} vocabulary supplements. Set 'assumes' "
+            f"on the page if your students know a different vocabulary list.")
     return paths, warnings
 
 
@@ -178,7 +224,7 @@ def resolve(period, tier=None, language="latin"):
     if period not in PERIODS:
         raise ValueError(f"unknown period {period!r}; "
                          f"expected one of {sorted(PERIODS)}")
-    spec = PERIODS[period]
+    spec = _period_spec(period, language)
     paths, warnings = lists_for(period, tier or "reader", language)
     if spec["note"]:
         warnings.append(f"period '{period}': {spec['note']}")

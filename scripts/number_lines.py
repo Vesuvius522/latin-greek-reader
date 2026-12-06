@@ -16,6 +16,8 @@ whenever the `chapter` field changes. Note references are shifted by the same
 amount, so a note that pointed at its line still points at it.
 
 Pages without a `chapter` field are treated as one continuous chapter.
+Edition-numbered prose is copied unchanged to --out-dir and never modified
+in place.
 """
 
 import argparse
@@ -61,6 +63,16 @@ def main():
                   f"(verse — left as they stand)")
             next_n = lines[-1]["n"] + 1
             prev_chapter = chapter
+            continue
+
+        if page.get("line_number_origin") == "edition":
+            if args.out_dir:
+                target = args.out_dir / path.name
+                if target.resolve() != path.resolve():
+                    target.write_bytes(path.read_bytes())
+            print(f"  page {page.get('page')}: lines {lines[0]['n']}-{lines[-1]['n']} "
+                  "(edition — left as they stand)")
+            next_n = lines[-1]["n"] + 1
             continue
 
         offset = next_n - lines[0]["n"]

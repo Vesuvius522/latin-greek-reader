@@ -21,6 +21,7 @@ and should not be read as absolute scores.
 
 import argparse
 import re
+import unicodedata
 import sys
 from pathlib import Path
 
@@ -30,6 +31,9 @@ from verify_page import (  # noqa: E402
     load_names,
 )
 from orthography import WORD_RE, set_profile, add_profile_arg  # noqa: E402
+from dialogue import add_speaker_label_arg, without_speaker_labels  # noqa: E402
+from diagram_labels import add_diagram_label_arg, without_diagram_labels  # noqa: E402
+from inline_references import add_inline_reference_arg, without_inline_references  # noqa: E402
 from periods import resolve as resolve_period, add_period_arg  # noqa: E402
 
 # Markers that introduce or signal a subordinate clause. Deliberately broad:
@@ -42,6 +46,14 @@ SUBORDINATORS = {
     "quo", "quominus", "quin",
     "qui", "quae", "quod", "quem", "quam", "quos", "quas", "cuius", "cui",
     "quibus", "quorum", "quarum", "quo", "qua", "quibuscum",
+}
+
+# A deliberately conservative heuristic, not a clause parser. Skip especially
+# ambiguous forms such as ὡς and unaccented homographs of the article.
+GREEK_SUBORDINATORS = {
+    "ἵνα", "ὅτι", "διότι", "ὅπως", "ὅκως", "ὥστε",
+    "ἐπεί", "ἐπειδή", "ἐπειδήπερ", "ὅτε", "ὅταν", "ὁπότε",
+    "εἰ", "ἐάν", "ἐπήν", "ἐπάν",
 }
 
 TIERS = {
@@ -204,12 +216,37 @@ def is_known(tok, core, stems, language="latin"):
     return any(tok.startswith(s) for s in stems)
 
 
-def sentences(text):
-    # Split on full stops only. Semicolons and colons are editorial and fall
-    # inside a period rather than ending it; splitting on them would chop
-    # exactly the long Tacitean sentences this measure exists to detect.
-    parts = re.split(r"[.?!]+", text)
-    return [p.strip() for p in parts if p.strip()]
+# Conventional dotted Roman praenomina (Allen & Greenough §108c).
+# Only suppress a dot before a capitalised Latin name-shaped word. Do not
+# guess other abbreviations, undotted forms, all-capital inscriptions or
+# isolated initials. This is a sentence-length heuristic, not a name parser.
+INITIAL_PERIOD = re.compile(
+    rf"(?<![\w.'’])(?:A|App|Ap|C|G|Cn|Gn|D|K|L|M['’]?|M[aā]m|"
+    rf"N|Num|P|Q|S|Ser|Sex|Sp|T|Ti|Tib)(?P<dot>\.)(?=\s+(?P<name>{WORD_RE}))"
+)
+
+
+def sentences(text, language="latin"):
+    # Semicolons and colons do not terminate Latin sentences. The Greek
+    # question mark looks like a semicolon; U+037E is canonically equivalent.
+    terminal = r"[.?!;\u037e]+" if language == "greek" else r"[.?!]+"
+    protected = set()
+    if language == "latin":
+        for initial in INITIAL_PERIOD.finditer(text):
+            name = initial["name"]
+            if (name[0].isupper() and any(ch.islower() for ch in name)
+                    and unicodedata.name(name[0], "").startswith("LATIN ")):
+                protected.add(initial.start("dot"))
+    parts, start = [], 0
+    for end in re.finditer(terminal, text):
+        if end.start() in protected:
+            continue
+        if part := text[start:end.start()].strip():
+            parts.append(part)
+        start = end.end()
+    if part := text[start:].strip():
+        parts.append(part)
+    return parts
 
 
 def capitalised_names(text):
@@ -237,16 +274,37 @@ def capitalised_names(text):
 
 
 def measure(text, core, stems, language="latin", names=frozenset()):
-    raw = re.findall(WORD_RE, text)
-    keys = [k for k in (normalise(w) for w in raw) if k]
-    n = len(keys) or 1
-
+    # The shared word pattern does not span decomposed accent marks. Compose
+    # a copy for measurement so a source's Unicode storage does not split words.
+    if language == "greek":
+        text = unicodedata.normalize("NFC", text)
+    # Use the same folding as the passage so accent placement, final sigma,
+    # and NFC/NFD do not change the count.
+    markers = ({normalise(w) for w in GREEK_SUBORDINATORS}
+               if language == "greek" else SUBORDINATORS)
     # Names are set aside rather than counted as difficulty: they belong in
     # skipped_non_core on the page, not in the vocabulary a student must learn.
-    keys = [k for k in keys if k not in names and k not in capitalised_names(text)]
+    # A Latin clause marker is better evidence than a treebank name collision
+    # (the table lists Ut) or an uppercase letter in an older edition.
+    name_keys = names | capitalised_names(text)
+    if language == "latin":
+        name_keys = name_keys - markers
+    # Use the same remaining words for the displayed count and rate denominators.
+    keys = []
+    for token in re.finditer(WORD_RE, text):
+        word = token.group()
+        key = normalise(word)
+        if language == "latin" and key == "a":
+            # Distinguish the printed praenomen A. (Aulus) from the core
+            # preposition a/ā. A folded table key cannot do this by itself.
+            if word != "A" or text[token.end():token.end() + 1] != ".":
+                keys.append(key)
+        elif key and key not in name_keys:
+            keys.append(key)
+    n = len(keys) or 1
     non_core = sum(1 for k in keys if not is_known(k, core, stems, language))
-    subs = sum(1 for k in keys if k in SUBORDINATORS)
-    sents = sentences(text)
+    subs = sum(1 for k in keys if k in markers)
+    sents = sentences(text, language)
     mean_sent = (len(keys) / len(sents)) if sents else len(keys)
 
     return {
@@ -279,12 +337,18 @@ def main():
     add_profile_arg(ap)
     add_core_list_arg(ap)
     add_period_arg(ap)
+    add_speaker_label_arg(ap)
+    add_diagram_label_arg(ap)
+    add_inline_reference_arg(ap)
     ap.add_argument("--language", choices=("latin", "greek"), default="latin")
     args = ap.parse_args()
 
     text = sys.stdin.read() if args.passage == "-" \
         else Path(args.passage).read_text(encoding="utf-8")
 
+    text = without_speaker_labels(text, args.speaker_label)
+    text, labels_removed = without_diagram_labels(text, args.diagram_label)
+    text, references_removed = without_inline_references(text, args.inline_reference)
     set_language(args.language)
     p_orth, p_lists, warnings = resolve_period(args.period, args.tier, args.language)
     default_profile = "koine" if args.language == "greek" else "classical"
@@ -316,6 +380,10 @@ def main():
     band = "gentle" if d < 0.33 else "moderate" if d < 0.6 else "demanding"
 
     print(f"Passage: {m['tokens']} tokens, {m['sentences']} sentences")
+    if args.inline_reference:
+        print(f"  Skipped {references_removed} exact inline reference(s) in planning only.")
+    if args.diagram_label:
+        print(f"Excluded {labels_removed} diagram label occurrence(s) from analysis.")
     print()
     print(f"  lexical      {m['lexical']*100:5.1f}%  of tokens outside the core list")
     print(f"  subordinate  {m['subordinate']:5.1f}   markers per 100 tokens")

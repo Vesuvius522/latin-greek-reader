@@ -34,6 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_page import (  # noqa: E402
     breaks_mid_sentence, opens_mid_sentence, normalise, tokenise,
+    edition_verse_lines, matches_verse_span,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -85,10 +86,35 @@ def check_contiguity(pages, report):
 def _check_one_span(pages, chapter, report):
     label = f"chapter {chapter}" if chapter is not None else "the reader"
     src = pages[0].get("source_text")
+    key = "quoted_verse_source_lines"
+    if any(key in page for page in pages) and any(
+        key not in page or page[key] != pages[0].get(key)
+        or page.get("source_text") != src for page in pages
+    ):
+        report.append(f"FAIL  [quoted-verse] {label} must use the same literal "
+                      "source and quoted verse rows on every page.")
+        return
     if not src:
         report.append(f"      No source_text on the first page of {label}; "
                       "contiguity not checked.")
         return
+    if all(p.get("form") == "verse" for p in pages):
+        edition = edition_verse_lines(src)
+        draft = [flat(line.get("text", ""))
+                 for p in pages for line in p.get("lines", [])]
+        if len(edition) > 1:
+            if not matches_verse_span(edition, draft):
+                report.append(
+                    f"FAIL  [contiguity] {label} does not reproduce a consecutive "
+                    "span of complete edition verses. Check for a rewrapped, "
+                    "missing, or repeated line across pages."
+                )
+            return
+        if len(draft) > 1:
+            report.append(
+                f"WARN  [verse-contiguity] {label} has no edition line breaks in "
+                "source_text; only the word stream can be checked."
+            )
     source = flat(src)
     joined = flat(" ".join(page_text(p) for p in pages))
     if joined in source:
@@ -111,27 +137,41 @@ def _check_one_span(pages, chapter, report):
 
 
 def check_numbering(pages, report):
-    """Line numbers must run continuously through a chapter and restart only
-    where the chapter does. A reader with three page-1s has three line 3s, and
-    every note that cites one becomes ambiguous."""
-    prev_last, prev_chapter = None, object()
+    """Keep consecutive lines; only handout-numbered prose opens at 1."""
+    prev_last, prev_chapter, prev_origin = None, object(), None
+    prev_edition_prose = False
     for p in pages:
         lines = p.get("lines", [])
         if not lines:
             continue
         first, last = lines[0]["n"], lines[-1]["n"]
         chapter = p.get("chapter")
+        verse = p.get("form") == "verse"
+        # Verse already uses published numbering. An explicit option lets
+        # a documentary prose excerpt cite real lines without renumbering it.
+        origin = "edition" if verse else p.get("line_number_origin", "handout")
+        edition_prose = not verse and origin == "edition"
         if chapter != prev_chapter:
-            if first != 1:
+            if origin != "edition" and first != 1:
                 report.append(
                     f"FAIL  [numbering] page {p.get('page')} starts a new chapter "
-                    f"but opens at line {first}; a chapter restarts at 1.")
-        elif prev_last is not None and first != prev_last + 1:
-            report.append(
-                f"FAIL  [numbering] page {p.get('page')} opens at line {first}; "
-                f"the previous page ended at {prev_last}. Numbering runs "
-                f"continuously through a chapter — run scripts/number_lines.py.")
-        prev_last, prev_chapter = last, chapter
+                    f"but opens at line {first}; a prose chapter restarts at 1.")
+        else:
+            if origin != prev_origin and (edition_prose or prev_edition_prose):
+                report.append(
+                    f"FAIL  [numbering] page {p.get('page')} changes the line-number "
+                    "origin within one chapter; use the same scheme throughout.")
+            if prev_last is not None and first != prev_last + 1:
+                advice = ("Compare the verse numbers and breaks with the edition."
+                          if verse else
+                          "Compare line numbers and breaks with the edition." if edition_prose
+                          else "Run scripts/number_lines.py.")
+                report.append(
+                    f"FAIL  [numbering] page {p.get('page')} opens at line {first}; "
+                    f"the previous page ended at {prev_last}. Numbering runs "
+                    f"continuously through a chapter. {advice}")
+        prev_last, prev_chapter, prev_origin = last, chapter, origin
+        prev_edition_prose = edition_prose
 
 
 def check_carryover(pages, report):
@@ -217,6 +257,11 @@ def main():
     mode = "--student" if args.student else "--review"
 
     fills = []
+    edition_openers = {
+        f"p{i+1}" for i, page in enumerate(pages)
+        if page.get("line_number_origin") == "edition"
+        and (i == 0 or page.get("chapter") != pages[i-1].get("chapter"))
+    }
     sequence = []
     if args.front_matter:
         sequence.append(("front matter", args.front_matter))
@@ -231,6 +276,14 @@ def main():
             tmp = Path(td) / f"{n:03d}.pdf"
             cmd = [sys.executable, str(HERE / "render_pdf.py"), str(path),
                    "--out", str(tmp), mode]
+            if label in edition_openers:
+                cmd.append("--chapter-opener")
+            if label.startswith("p"):
+                reading_index = int(label[1:])
+                if reading_index > 1:
+                    cmd.append("--has-previous-reading-page")
+                if reading_index < len(args.pages):
+                    cmd.append("--has-next-reading-page")
             if args.student:
                 cmd.append("--autofit")
             if args.a4:

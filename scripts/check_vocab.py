@@ -80,12 +80,19 @@ def main():
     ap.add_argument("--text", nargs="*", type=pathlib.Path, default=[],
                     help="the work's text, to check forms against and find gaps")
     ap.add_argument("--tier", default="reader", choices=("novice", "reader", "scholar"))
-    ap.add_argument("--period", default="classical")
+    ap.add_argument("--period",
+                    help="orthography and vocabulary preset; default: "
+                         "classical for Latin, general Greek core for Greek")
     ap.add_argument("--language", default="latin", choices=("latin", "greek"))
     args = ap.parse_args()
 
     V.set_language(args.language)
-    profile, paths, warnings = resolve(args.period, args.tier, args.language)
+    # With no period, Greek uses the same defaults as planning and verification.
+    # Preserve the historical classical preset for an unspecified Latin period.
+    period = args.period
+    if period is None and args.language == "latin":
+        period = "classical"
+    profile, paths, warnings = resolve(period, args.tier, args.language)
     for warning in warnings:
         print(f"NOTE  {warning}")
     set_profile(profile or ("koine" if args.language == "greek" else "classical"))
@@ -148,7 +155,7 @@ def main():
             print(f"\n{len(names)} capitalised forms not in the list, "
                   f"presumably proper nouns handled per page.")
 
-    print(f"\n{len(entries)} headwords checked against {args.period}/{args.tier} core lists.")
+    print(f"\n{len(entries)} headwords checked against {period or 'default Greek'}/{args.tier} core lists.")
     print(f"{fails} failure(s), {warns} warning(s)." if fails or warns
           else "Master vocabulary is consistent with the core lists.")
     return 1 if fails else 0

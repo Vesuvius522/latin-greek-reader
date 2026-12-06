@@ -28,15 +28,15 @@ notes or the wrong tier.
 
 **Do not include:**
 
-- the Greek, Hebrew, or any source text behind a translation
+- another source language behind a translation (for example, Greek or Hebrew behind a Latin passage)
 - textual variants, manuscript readings, or what other editions print
 - scholarly disagreement of any kind
 - literary or theological interpretation
 - etymology, unless it unlocks the word's meaning right now
 
 These are not too hard for the student. They are *irrelevant* to the student,
-and irrelevance on a reading page costs attention the Latin needs. A novice
-reader who stops to consider a textual crux has stopped reading Latin.
+and irrelevance on a reading page costs attention the passage needs. A novice
+reader who stops to consider a textual crux has stopped reading the passage.
 
 **Chunk:** 5–8 lines, fewer when the text is dense. See `plan_chunks.py`.
 

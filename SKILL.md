@@ -1,7 +1,7 @@
 ---
 name: latin-greek-reader
 license: MIT; third-party assets retain separate terms (see THIRD_PARTY_NOTICES.md)
-description: Turn raw Latin or ancient Greek text into a student-facing reader page in the Pharr format — passage on top, glosses for uncommon vocabulary in the middle, grammar notes at the bottom. Use this skill whenever the user supplies Latin or Greek and wants a reader, commentary, running vocabulary, glossed passage, annotated text, student edition, or classroom handout — and also when they ask for "notes on" or "vocab for" a passage, or mention Steadman, Pharr format, DCC core vocabulary, or facing vocabulary, even if they don't use the word "reader." Handles classical, late, medieval, Renaissance and contemporary Latin, and Attic, Koine, Ionic and Homeric Greek, in prose or verse.
+description: Turn raw Latin or ancient Greek text into a student-facing reader page in the Pharr format — passage on top, glosses for uncommon vocabulary in the middle, grammar notes at the bottom. Use this skill whenever the user supplies Latin or Greek and wants a reader, commentary, running vocabulary, glossed passage, annotated text, student edition, or classroom handout — and also when they ask for "notes on" or "vocab for" a passage, or mention Steadman, Pharr format, DCC core vocabulary, or facing vocabulary, even if they don't use the word "reader." Handles classical, late, medieval, Renaissance and contemporary Latin, and Attic, Koine, Ionic, Homeric and learned Byzantine Greek, in prose or verse.
 ---
 
 # Latin and Greek Reader
@@ -14,7 +14,9 @@ The audience is a student who has finished a grammar sequence and is starting on
 
 If the passage is not classical Latin, set `"period"` on the page — `medieval`, `late`, `renaissance`, `preclassical`. It selects the spelling profile and the core vocabulary lists together, which are almost always chosen as a pair and fail silently when only one is set. See `references/vocabulary-lists.md`, and `references/orthography.md` for the spelling side alone.
 
-Set `"language": "greek"` for Greek, and use `period` values `attic`, `koine`, `ionic`, or `homeric`; read `references/greek.md`. Latin uses `language: latin` and also supports `period: contemporary`.
+Set `"language": "greek"` for Greek, and use `period` values `attic`, `koine`, `ionic`, or `homeric`; for learned Byzantine Greek use `medieval`, which starts with Attic matching and vocabulary. Read `references/greek.md`.
+
+For an early modern Greek source use `period: renaissance`; for a later Greek source use `period: contemporary`. These select Greek spelling matching, not a period-specific or regional lexicon. Preserve the source spelling, consult a dictionary appropriate to the passage and its register, and check what vocabulary these learners actually know. Do not assume that an ancient principal-parts entry describes a later verb. Mark unverified slots for review rather than inventing forms. Latin also supports `period: contemporary`, with a separate Latin supplement.
 
 Run commands from the skill folder (or use absolute script paths), keeping drafts and outputs in the task workspace. Check that `assets/latin/dcc_core_latin.tsv` exists for Latin, or `assets/greek/dcc_core_greek.tsv` for Greek. If it doesn't, stop and tell the user — the skill cannot decide what counts as "unusual vocabulary" without a core list, and guessing produces a page that glosses words students already know while skipping ones they don't. `references/data-sources.md` says where to get the file and what attribution it carries.
 
@@ -42,6 +44,23 @@ Size the chunk against the text rather than guessing:
 python scripts/plan_chunks.py passage.txt --tier novice
 ```
 
+For a dialogue with printed speaker labels, pass each exact label to the planner and vocabulary survey (for example, `--speaker-label be. --speaker-label gu.`). This excludes only line-leading labels from analysis. Keep all labels in the source and the handout; in draft coverage, account for them as speaker cues, not vocabulary.
+
+When two speakers share one metrical verse, keep its one edition number and full `text` row. Add ordered `parts` with a `speaker` and the exact portion of `text` for each turn, instead of setting a separate row-level `speaker`. Check the division against the edition and never send half a verse to the next page.
+
+When a prose passage quotes verse, preserve the poet's lines from the cited
+edition even if the surrounding prose reflows. Keep the page in prose mode
+and use `quoted_verse_source_lines` as described in `references/page-format.md`.
+Do not treat the full page as verse or infer a break you cannot verify.
+
+For a passage with uppercase diagram labels, pass each exact label to the planner and survey (for example, `--diagram-label ΑΒ --diagram-label Γ`). Do this only when every exact occurrence in the input is a label. Keep all labels in the source and handout. Use the same exact declarations in the page’s `diagram_labels` list rather than entering labels or their fragments as vocabulary. This includes labels like `Γ∠` where a digital edition includes the angle-shaped glyph. Explain unfamiliar diagram notation unobtrusively at first use. Run the survey separately on passages that use a different label set.
+
+When an exact inline citation is distorting the metrics, pass it to both
+analysis tools as `--inline-reference "Rom. I"`. Use this only when every
+exact match is a citation. The abbreviation stays in the source and handout:
+account for non-vocabulary tokens in `skipped_non_core` and expand an unfamiliar
+abbreviation in a short line note.
+
 It measures lexical load, subordination density, and sentence length, then
 recommends lines per page for that tier. Treat the figure as a starting point,
 not a constant: it is averaged over the whole passage, and a dense stretch needs
@@ -67,13 +86,25 @@ Produce a structured draft as JSON at `work/page-N.json`. `references/page-forma
 
 Every word in the passage must be accounted for: glossed, declared an inflection of a core lemma, or deliberately skipped with a reason. `references/page-format.md` explains the three fields. This is tedious and it is the point — it is what stops a hard word from quietly falling through.
 
-Selection rule for vocabulary: gloss every word **not** in the active core lists selected by language, tier, period, and any explicit `assumes` override. Also gloss a core word when it appears in an unusual sense here. Skip proper nouns unless the reference is one a student plausibly won't place, in which case identify it rather than defining it.
+Selection rule for vocabulary: gloss every word **not** in the active core lists selected by language, tier, period, and any explicit `assumes` override. A core headword can still need a gloss: its sense may be unusual here, or an unfamiliar spelling or inflection may hide the connection to the dictionary. Keep the printed form, show the relevant bridge, and give a specific `flag_reason` for the exception. If an existing note supplies all the help this tier needs, do not repeat it in the glossary. Skip proper nouns unless the reference is one a student plausibly won't place, in which case identify it rather than defining it.
 
 Enumerate every note opportunity on the page before writing any, rate each by how badly a reader is stuck without it, and select downward — see `references/grammar-notes.md`. Taking them in reading order until the cap runs out gives the first notes, not the best ones.
 
+Use the dictionary headword and the parts that help a reader derive the
+actual form, not a full array of placeholders. For Novice, always show or
+explain irregular entries and identify the printed form, its stem or ending,
+and how it connects to the headword. Reader may use a full or abbreviated entry.
+Scholar needs only the potentially obscure connection. Use the full conventional
+list when useful; for sparse or dialect-specific forms use the selected style in
+`references/page-format.md` and label the attested form. Keep the contextual
+English sense separate from the dictionary forms. Do not invent forms or turn
+unverified parts into proven absences. Use a dash for a known missing slot and a
+question mark with a review reason for an unverified slot; student output renders
+the latter as a dash. Do not add a dash legend or pad an entry with empty slots.
+
 Selection rule for notes: `references/grammar-notes.md` lists the constructions worth flagging and shows what a good note looks like. The tier sets how many notes and how long each may run — at `novice`, three to five notes of one sentence each. Past that the page stops being a text with help and becomes a commentary the student reads instead of the Latin.
 
-At `novice`, notes stay on the Latin in front of the student: no source-language comparison, no textual variants, no scholarly disagreement. Those are not too hard, they are irrelevant, and irrelevance costs attention the Latin needs.
+At `novice`, notes stay on the source language in front of the student: no cross-language comparison, no discussion of competing readings or scholarly disagreement. An unusual editorial sign already on the page is part of what the student needs to read. Preserve it and explain its function in this edition once, in a short line note near its first use. Don't turn a necessary explanation into a discussion of other versions.
 
 Mark uncertainty honestly as you go, using the confidence fields in the schema. A page with six flagged entries is more useful than a page that sounds certain and is wrong in six places — the teacher can check six flags in a minute, but has no way to find six confident errors short of reading everything.
 
@@ -102,7 +133,7 @@ Those need judgment, which is Phase 4.
 Reread the finished page **against the source text only**, not against your reasoning from Phase 2. Working from your own earlier reasoning produces agreement; working from the artifact produces evaluation. Ask:
 
 - Does each gloss fit *this* sentence? A word with five dictionary senses probably got the first one. Check it against the syntax around it.
-- Does each note describe what is actually on the line? Verify the claim, not the plausibility of the claim.
+- Does each note describe what is actually on the line? Verify the claim, not the plausibility of the claim. Check that unusual editorial signs are explained and hard-to-recognize forms are linked to their dictionary entries.
 - Do the vocabulary section and the notes contradict each other? If a note calls a phrase an ablative absolute, do the glossed forms it names parse as ablative? If a gloss gives a transitive sense, does the sentence supply an object? Contradictions between the two halves of the page are cheap to look for and reliably indicate a real error.
 - Is anything missing that a stuck student would need?
 
@@ -117,7 +148,9 @@ python scripts/render_pdf.py work/page-N.json --out output/page-N-review.pdf --r
 
 The **student** page is the deliverable: one sheet, clean, `--autofit` sizing
 type as large as will fit. The **review** copy carries `[!]` markers and flag
-reasons, runs to as many pages as it needs, and is never fit-constrained.
+reasons and may run to as many pages as it needs. For a near fit, the default
+review layout can use slightly smaller type to keep review-only material from
+stranding a separate sheet. This does not affect the student copy.
 
 For a reader of more than a few pages, renumber the lines so they run
 continuously through each chapter rather than restarting on every sheet:
@@ -125,6 +158,11 @@ continuously through each chapter rather than restarting on every sheet:
 ```bash
 python scripts/number_lines.py work/p*.json --in-place
 ```
+
+If the teacher is citing the edition's own numbered prose lines, set
+`line_number_origin: edition` and retain the lines and their numbers on every
+page of that chapter. Cite the numbered source range. The renumberer leaves
+those pages alone, as it does verse.
 
 Check the reader across pages as you go, since a page cannot see the others:
 
