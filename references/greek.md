@@ -179,3 +179,22 @@ Greek* carries such a list, and Homeric frequency lists exist.
   from the machine-readable copy maintained by ncrt035 under the same licence.
 - Irregular forms derived from MorphGNT's lemmatisation of the SBL Greek New
   Testament. SBLGNT text CC BY 4.0; MorphGNT annotation CC BY-SA 3.0.
+
+
+### Learned Byzantine prose
+
+For an Atticising author such as Anna Komnene, set `language: greek` and
+`period: medieval`. This uses Attic spelling matching and an Attic vocabulary
+starting point (the novice tier keeps just the DCC Greek core). It does not
+change the printed edition, assume a dedicated Byzantine word list, or model
+vernacular and regional forms. Check period senses and override what the
+reader is assumed to know when needed. The same period in Latin still uses
+the Medieval Latin profile.
+
+### Early modern and regional Greek
+With `language: greek` and `period: renaissance`, the reader uses Greek
+matching and an Attic core vocabulary starting point, rather than the
+Neo-Latin settings. This is sufficient to examine a Cretan text without
+discarding its words, but is not a vernacular Greek lexicon. Verify regional
+senses and historical verb forms, and substitute the intended learner's
+assumed list if appropriate. Retain the edition's spelling.

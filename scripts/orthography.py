@@ -70,7 +70,16 @@ _profile = "classical"
 # Latin letters, Greek and Greek Extended, plus the marks that write elision.
 # The apostrophe has to survive tokenisation: in Greek it is not punctuation but
 # part of the word, and dropping it turns δι᾽ into δι, which matches nothing.
-WORD_RE = (r"[A-Za-zĀ-ſ\u0100-\u017F\u0370-\u03ff\u1f00-\u1fff]+"
+# Include editorial accents such as Plautus' iússu and let a combining
+# mark remain attached to its letter, not split an otherwise ordinary word.
+# Latin Extended Additional includes precomposed underdotted letters used
+# in documentary editions, e.g. Vindolanda ụạḷeam. Match as for decomposed
+# underdots without changing the letters the reader actually sees.
+# U+02C9 is a spacing macron in epigraphic Greek, not a word separator.
+# The Greek block intersperses question mark (037E) and ano teleia
+# (0387) with letters. Keep punctuation outside analysis tokens.
+WORD_LETTER = r"[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u017F\u0370-\u037d\u037f-\u0386\u0388-\u03ff\u1e00-\u1eff\u1f00-\u1fff]"
+WORD_RE = (rf"(?:{WORD_LETTER}[\u0300-\u036f\u02c9]*)+"
            r"[\u2019\u1fbd\u02bc']?")
 
 # Elided forms, restored before matching. Greek elides far more than Latin and
@@ -126,6 +135,9 @@ def fold_greek(word, profile):
     identical on the page and compare unequal, so nothing else works until the
     string is decomposed. Final sigma folds to medial — a purely positional
     variant that would otherwise split every noun in the genitive."""
+    # Some epigraphic editions print vowel length with a spacing macron.
+    # Treat it like a combining macron for matching, not for display.
+    word = word.replace("\u02c9", "")
     # Restore an elided word before anything else, so διά and δι᾽ meet.
     bare = word.rstrip("\u2019\u1fbd\u02bc'")
     if bare != word:
@@ -165,12 +177,17 @@ def fold_greek(word, profile):
     return w
 
 
+def expand_latin_ligatures(text):
+    """Comparison only: æ/œ are typographical variants of ae/oe."""
+    return text.replace("æ", "ae").replace("œ", "oe")
+
+
 def fold(word, profile=None):
     """Fold a word to a comparison key under the active profile."""
     p = profile or _profile
     if p in GREEK_PROFILES:
         return fold_greek(word, p)
-    w = strip_macrons(word).lower()
+    w = expand_latin_ligatures(strip_macrons(word).lower())
     # every profile: the u/v and i/j distinction is an editorial convention,
     # not a feature of the language
     w = w.replace("v", "u").replace("j", "i")

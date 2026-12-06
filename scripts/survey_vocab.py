@@ -19,12 +19,12 @@ complete by construction rather than by effort.
 
 It prints a worksheet in three bins, each wanting a different decision:
 
-  NAMES        capitalised forms. Mostly skips; a few want identifying rather
-               than defining. Skim, do not read.
+  NAMES        capitalised forms found in the bundled name table. Skim for
+               cases where a reader needs an identification.
   ACCOUNTED    a core lemma plausibly explains the form, so it is probably a
                page's core_forms. Skim.
-  DECIDE       nothing in the core lists explains it. This is the real survey,
-               and every one needs a headword or a reason.
+  DECIDE       unfamiliar forms, including unconfirmed capitalised ones.
+               Each needs a headword or a reason.
 
 A word on what this cannot do. Roughly one entry in six is not a lexical gap at
 all but a core word carrying an unusual sense: brachium is 'arm' everywhere and
@@ -43,6 +43,9 @@ from collections import defaultdict
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import verify_page as V
 from orthography import set_profile
+from dialogue import add_speaker_label_arg, without_speaker_labels
+from diagram_labels import add_diagram_label_arg, without_diagram_labels
+from inline_references import add_inline_reference_arg, without_inline_references
 from periods import resolve
 
 # Endings chopped to guess a lemma's stem. Order matters: longest first, and
@@ -112,17 +115,27 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("text", nargs="+", type=pathlib.Path)
     ap.add_argument("--tier", default="reader", choices=("novice", "reader", "scholar"))
-    ap.add_argument("--period", default="classical")
+    ap.add_argument("--period",
+                    help="orthography and vocabulary preset; default: "
+                         "classical for Latin, general Greek core for Greek")
     ap.add_argument("--language", default="latin", choices=("latin", "greek"))
     ap.add_argument("--vocab", type=pathlib.Path,
                     help="an existing master vocabulary, to show what is still missing")
     ap.add_argument("--show", default="decide",
                     choices=("decide", "all"),
                     help="'decide' prints only the bin that needs work (default)")
+    add_speaker_label_arg(ap)
+    add_diagram_label_arg(ap)
+    add_inline_reference_arg(ap)
     args = ap.parse_args()
 
     V.set_language(args.language)
-    profile, paths, warnings = resolve(args.period, args.tier, args.language)
+    # With no period, Greek uses the same defaults as planning and verification.
+    # Preserve the historical classical preset for an unspecified Latin period.
+    period = args.period
+    if period is None and args.language == "latin":
+        period = "classical"
+    profile, paths, warnings = resolve(period, args.tier, args.language)
     for warning in warnings:
         print(f"NOTE  {warning}")
     set_profile(profile or ("koine" if args.language == "greek" else "classical"))
@@ -137,31 +150,47 @@ def main():
 
     # every distinct surface form, with the first spelling and the files it is in
     seen, where = {}, defaultdict(set)
+    capitalised, other_case = set(), set()
+    labels_removed = references_removed = 0
     for f in args.text:
-        for w in re.findall(V.WORD_RE, f.read_text(encoding="utf-8")):
+        spoken = without_speaker_labels(f.read_text(encoding="utf-8"), args.speaker_label)
+        spoken, removed = without_diagram_labels(spoken, args.diagram_label)
+        labels_removed += removed
+        spoken, removed = without_inline_references(spoken, args.inline_reference)
+        references_removed += removed
+        for w in re.findall(V.WORD_RE, spoken):
             k = V.normalise(w)
             if not k:
                 continue
             seen.setdefault(k, w)
             where[k].add(f.stem)
+            (capitalised if w[:1].isupper() else other_case).add(k)
 
+    known_names = V.load_names()
     listed = load_listed(args.vocab)
     names, accounted, decide = [], [], []
     for k, surface in sorted(seen.items(), key=lambda kv: V.sort_key(kv[1])):
         if k in core or k in listed:
             continue
-        if surface[:1].isupper():
+        # A capital at the start of a sentence or line is not name evidence.
+        # Mixed case can also be a homograph: leave the read-through decision
+        # visible rather than asking the reader to skim it as a name.
+        if k in known_names and k in capitalised and k not in other_case:
             names.append(surface)
-        elif (stem := accounted_by(k, core_stems)):
+        elif k not in capitalised and (stem := accounted_by(k, core_stems)):
             accounted.append((surface, stem))
         else:
             decide.append((surface, sorted(where[k])))
 
     total = len(seen)
     print(f"{total} distinct forms in {len(args.text)} file(s), "
-          f"{args.period}/{args.tier} core lists"
+          f"{period or 'default Greek'}/{args.tier} core lists"
           + (f", {len(set(listed.values()))} headwords already listed" if listed else ""))
-    print(f"\n  NAMES      {len(names):4}   capitalised; skim")
+    if args.inline_reference:
+        print(f"  Skipped {references_removed} exact inline reference(s) in vocabulary analysis only.")
+    if args.diagram_label:
+        print(f"Excluded {labels_removed} diagram label occurrence(s) from analysis.")
+    print(f"\n  NAMES      {len(names):4}   in name table; skim")
     print(f"  ACCOUNTED  {len(accounted):4}   a core lemma explains the form; skim")
     print(f"  DECIDE     {len(decide):4}   needs a headword or a stated reason")
 

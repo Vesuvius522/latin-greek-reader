@@ -180,11 +180,11 @@ def note_cap(tier, n_lines):
                max(spec["notes"][1], round(spec["note_ratio"] * n_lines)))
 
 # Register that belongs to higher tiers only. A novice reader who stops to
-# weigh a textual crux has stopped reading Latin, so these are checked for.
+# weigh a textual crux has stopped reading the passage, so these are checked for.
 # A keyword scan catches the obvious cases and misses subtle ones: a floor,
 # not a guarantee.
 HIGHER_TIER_REGISTER = {
-    "greek", "hebrew", "aramaic", "septuagint", "manuscript", "manuscripts",
+    "hebrew", "aramaic", "septuagint", "manuscript", "manuscripts",
     "codex", "variant", "variants", "editions", "editors", "emendation",
     "crux", "patristic", "scholars", "commentators", "vulgate tradition",
     "textual", "attested", "reading of", "some editions", "other editions",
@@ -197,10 +197,11 @@ HIGHER_TIER_REGISTER = {
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from orthography import (  # noqa: E402
-    fold, strip_macrons, set_profile, get_profile, add_profile_arg, PROFILES,
+    fold, strip_macrons, expand_latin_ligatures, set_profile, get_profile, add_profile_arg, PROFILES,
     WORD_RE,
 )
 from periods import resolve as resolve_period, add_period_arg  # noqa: E402
+from diagram_labels import valid_diagram_label, without_diagram_labels  # noqa: E402
 
 
 def apply_period(period, orthography, core_lists, report=None, tier=None,
@@ -237,14 +238,80 @@ def sort_key(word):
     Greek letters are kept as well. Stripping to [a-z] alone reduced every Greek
     headword to the empty string, so an entire vocabulary list counted as one
     repeated word and the duplicate check fired on all of it."""
-    w = strip_macrons(word).lower().replace("\u03c2", "\u03c3")
+    w = expand_latin_ligatures(strip_macrons(word).lower()).replace("\u03c2", "\u03c3")
     return re.sub(r"[^a-z\u03b1-\u03c9]", "", w)
 
 
 ENCLITICS = ("que", "ve", "ne")
 
 
-def tokenise(text):
+BRACKETED_LETTERS = re.compile(r"(?<!\[)\[([^\[\]\s]+)\](?!\])")
+ATTACHED_EXPANSION = re.compile(
+    rf"(?<![\w(\[\u0300-\u036f])({WORD_RE})\(([^()\[\]\s]+)\)"
+    r"(?![\w()\[\]\u0300-\u036f])"
+)
+
+
+def matching_text(text, editorial_brackets=False, editorial_expansions=False):
+    """Project explicitly selected editorial conventions for analysis only."""
+    if not (editorial_brackets or editorial_expansions):
+        return text
+
+    alphabet = "GREEK" if get_language() == "greek" else "LATIN"
+
+    def same_alphabet(c):
+        return c.isalpha() and alphabet in unicodedata.name(c, "")
+
+    def compact_letters(value):
+        return bool(value) and same_alphabet(value[0]) and all(
+            same_alphabet(c) or unicodedata.category(c).startswith("M")
+            for c in value
+        )
+
+    def restore(match):
+        letters = match[1]
+        # Preserve the earlier handling of a leading combining mark.
+        if any(same_alphabet(c) for c in letters) and all(
+            same_alphabet(c) or unicodedata.category(c).startswith("M")
+            for c in letters
+        ):
+            return letters
+        return match[0]
+
+    if editorial_brackets:
+        text = BRACKETED_LETTERS.sub(restore, text)
+    if not editorial_expansions:
+        return text
+
+    # Only complete a word with a visible alphabetic prefix and compact
+    # parentheses at top level. Whole parenthetical words/phrases still
+    # tokenize normally; do not infer continuations inside nested markup.
+    carried = []
+    start = scan = depth = 0
+    for match in ATTACHED_EXPANSION.finditer(text):
+        for char in text[scan:match.start()]:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth = max(depth - 1, 0)
+        scan = match.end()
+        if depth or not all(compact_letters(part) for part in match.groups()):
+            continue
+        carried.extend((text[start:match.start()], match[1], match[2]))
+        start = match.end()
+    return "".join(carried) + text[start:]
+
+
+def using_editorial_brackets(page):
+    return page.get("editorial_brackets") is True
+
+
+def editorial_options(page):
+    return dict(editorial_brackets=using_editorial_brackets(page),
+                editorial_expansions=page.get("editorial_expansions") is True)
+
+
+def tokenise(text, editorial_brackets=False, editorial_expansions=False):
     """Map each surface word in a line to the set of keys it may match on.
 
     Returns {surface_key: {surface_key, enclitic-stripped variant, ...}}.
@@ -254,7 +321,7 @@ def tokenise(text):
     but only the surface form has to be accounted for in coverage. Treating
     variants as separate words invents vocabulary that isn't in the passage.
     """
-    raw = re.findall(WORD_RE, text)
+    raw = re.findall(WORD_RE, matching_text(text, editorial_brackets, editorial_expansions))
     tokens = {}
     for word in raw:
         key = normalise(word)
@@ -405,23 +472,144 @@ def check_tier(page, tier, report):
     if tier == "novice":
         for note in notes:
             blob = f"{note.get('text','')} {note.get('construction','')}".lower()
-            hits = sorted(t for t in HIGHER_TIER_REGISTER if t in blob)
+            hits = {t for t in HIGHER_TIER_REGISTER if t in blob}
+            language = get_language()
+            # "Greek" is a source-language cue on Latin pages, not on Greek
+            # pages. "Greeks" can name the people in either language.
+            if language == "latin" and re.search(r"\bgreek\b", blob):
+                hits.add("greek")
             if hits:
                 report.fail("tier-register",
                             f"note on line {note.get('line')} refers to "
-                            f"{', '.join(hits)} — reserved for higher tiers. "
-                            "Rewrite it about the Latin on the page, or drop it.")
+                            f"{', '.join(sorted(hits))} — reserved for higher tiers. "
+                            f"Rewrite it about the {language.capitalize()} on the page, or drop it.")
+
+
+def split_printed_word(line, following, editorial_brackets=False, editorial_expansions=False):
+    """Return analysis-only lines with the two explicitly marked pieces joined."""
+    a = matching_text(line["text"], editorial_brackets, editorial_expansions).rstrip()
+    b = matching_text(following["text"], editorial_brackets, editorial_expansions).lstrip()
+    left = re.search(rf"(?<!\S)({WORD_RE})[-\u2013]$", a)
+    right = re.match(rf"({WORD_RE})", b)
+    if not left or not right:
+        return None
+    if (a.rfind("[") > a.rfind("]")
+            or b[right.end(1):right.end(1) + 1] in ("[", "]")):
+        # A compact supply was resolved above; do not splice through any
+        # unresolved multiword supply, nested brackets, or lacuna.
+        return None
+    # Only an explicit hyphen or en dash can mark a join, never an elision mark.
+    if not (left[1][-1].isalpha() or unicodedata.category(left[1][-1]).startswith("M")):
+        return None
+    return a[:left.end(1)] + right[1], b[right.end(1):].lstrip()
+
+
+def can_join_printed_word(page):
+    return page.get("form") == "verse" or (
+        page.get("form", "prose") == "prose"
+        and page.get("line_number_origin") == "edition"
+        and isinstance(page.get("source_text"), str)
+        and bool(page["source_text"].strip())
+    )
+
+
+def vocabulary_lines(page):
+    """Project explicit word joins and diagram exclusions for vocabulary only."""
+    lines = [dict(line) for line in page["lines"]]
+    if can_join_printed_word(page):
+        for a, b in zip(lines, lines[1:]):
+            if a.get("join_next_word") is not True:
+                continue
+            if not all(isinstance(x.get("text"), str) and not x.get("parts") for x in (a, b)):
+                continue
+            pieces = split_printed_word(a, b, **editorial_options(page))
+            if pieces:
+                a["text"], b["text"] = pieces
+    if labels := page.get("diagram_labels"):
+        for line in lines:
+            line["text"], _ = without_diagram_labels(line.get("text", ""), labels)
+    return lines
 
 
 def check_structure(page, report):
     for field in ("citation", "lines", "vocabulary", "notes"):
         if field not in page:
             report.fail("structure", f"missing required top-level field: {field}")
+    if "line_numbering" in page and page["line_numbering"] not in ("all", "landmarks"):
+        report.fail("structure", "line_numbering must be 'all' or 'landmarks'")
+    if "line_number_origin" in page:
+        if (page.get("form", "prose") != "prose"
+                or page["line_number_origin"] not in ("edition", "handout")):
+            report.fail("structure",
+                        "line_number_origin is for prose and must be 'edition' or 'handout'")
+    for key in editorial_options(page):
+        if key in page and not isinstance(page[key], bool):
+            report.fail("structure", f"{key} must be a boolean")
+    if page.get("editorial_expansions") is True and not (
+            page.get("form", "prose") == "prose"
+            and page.get("line_number_origin") == "edition"
+            and isinstance(page.get("source_text"), str)
+            and page["source_text"].strip()):
+        report.fail("structure", "editorial_expansions needs edition-numbered prose with source_text")
     lines = page.get("lines", [])
     if not lines:
         report.fail("structure", "page has no lines")
         return False
+    labels = page.get("diagram_labels", [])
+    if not isinstance(labels, list) or not all(map(valid_diagram_label, labels)):
+        report.fail("diagram-labels", "diagram_labels must list exact labels such as ΑΒ or Γ∠")
+        return False
+    if labels:
+        literal_text = "\n".join(ln.get("text", "") for ln in lines
+                                  if isinstance(ln.get("text"), str))
+        missing = [label for label in labels if not without_diagram_labels(literal_text, [label])[1]]
+        if missing:
+            report.fail("diagram-labels", f"declared label not printed on this page: {', '.join(missing)}")
+            return False
     numbers = [ln.get("n") for ln in lines]
+    def single_line(value):
+        return (isinstance(value, str) and bool(value.strip())
+                and len(value.splitlines()) == 1 and value == value.strip())
+
+    prior_dialogue_cue = False
+    for i, line in enumerate(lines):
+        where = f"line {line.get('n')}"
+        if "speaker" in line and not single_line(line["speaker"]):
+            report.fail("structure", f"{where}: speaker must be a non-empty single line with no surrounding space")
+        if "stanza" in line and (page.get("form") != "verse"
+                                 or not single_line(line["stanza"])):
+            report.fail("structure", f"{where}: stanza must be a non-empty single line for verse")
+        if "join_next_word" in line and (
+                line["join_next_word"] is not True
+                or not can_join_printed_word(page)
+                or i + 1 == len(lines)
+                or not all(isinstance(x.get("text"), str) and not x.get("parts")
+                           for x in lines[i:i + 2])
+                or not split_printed_word(line, lines[i + 1], **editorial_options(page))
+                or (lines[i + 1].get("join_next_word") is True
+                    and len(lines[i + 1]["text"].split()) == 1)):
+            report.fail("structure",
+                        f"{where}: join_next_word needs a literal line-end hyphen or editorial en dash "
+                        "and an initial word fragment on the following line of this page, "
+                        "in verse or edition-numbered prose with source_text")
+        if "parts" not in line:
+            prior_dialogue_cue |= single_line(line.get("speaker"))
+            continue
+        if page.get("form") != "verse" or "speaker" in line:
+            report.fail("structure", f"{where}: parts are only for verse, without a separate speaker")
+        parts = line["parts"]
+        if (not isinstance(parts, list) or len(parts) < 2
+                or not all(isinstance(p, dict) and single_line(p.get("text"))
+                           and (single_line(p.get("speaker")) or
+                                (j == 0 and "speaker" not in p and prior_dialogue_cue))
+                           for j, p in enumerate(parts))):
+            report.fail("structure", f"{where}: parts need at least two single-line speaker and text pairs; "
+                        "only the first part may omit a label after a cue on this page")
+        else:
+            prior_dialogue_cue = True
+            if (not isinstance(line.get("text"), str)
+                    or flat(" ".join(p["text"] for p in parts)) != flat(line["text"])):
+                report.fail("structure", f"{where}: joined parts must reproduce the full verse text exactly")
     # Consecutive and ascending, but not necessarily from 1: in a multi-page
     # reader numbering runs continuously through a chapter, so page 2 may open
     # at line 10. See scripts/number_lines.py.
@@ -435,6 +623,15 @@ def check_structure(page, report):
 
 
 TERMINAL = ".?!"
+CLOSING_QUOTES = '\"”’»›'
+
+
+def ends_sentence(text, language="latin"):
+    # Terminal punctuation can sit inside a closing quotation mark. Ignore
+    # those marks only for boundary detection, never in the source text.
+    terminal = TERMINAL + (";\u037e" if language == "greek" else "")
+    return text.rstrip().rstrip(CLOSING_QUOTES).rstrip().endswith(tuple(terminal))
+
 
 
 def flat(t):
@@ -447,7 +644,7 @@ def breaks_mid_sentence(page):
     if not lines:
         return False
     last = flat(lines[-1].get("text", ""))
-    return bool(last) and last[-1] not in TERMINAL
+    return bool(last) and not ends_sentence(last, page.get("language") or get_language())
 
 
 def opens_mid_sentence(page):
@@ -463,7 +660,7 @@ def opens_mid_sentence(page):
     if i <= 0:
         return False
     before = source[:i].rstrip()
-    return bool(before) and before[-1] not in TERMINAL
+    return bool(before) and not ends_sentence(before, page.get("language") or get_language())
 
 
 def check_continuation(page, report):
@@ -477,9 +674,9 @@ def check_continuation(page, report):
     if breaks_mid_sentence(page):
         report.warn(
             "continuation",
-            "the chunk stops mid-sentence. Prefer moving the break to a "
-            "sentence boundary; the page will otherwise print a continuation "
-            "marker. Never add a full stop to tidy the break.",
+            "the chunk has no terminal punctuation. Prefer a source sentence "
+            "boundary when possible. If another reading page follows, check the "
+            "continuation marker. Never add a full stop to tidy the break.",
         )
     for key, derived in (("continues_to_next", breaks_mid_sentence(page)),
                          ("continues_from_previous", opens_mid_sentence(page))):
@@ -491,6 +688,90 @@ def check_continuation(page, report):
             )
 
 
+def edition_verse_lines(source):
+    """Ignore blank separators and spacing inside lines, never line breaks."""
+    return [flat(line) for line in source.splitlines() if line.strip()]
+
+
+def matches_verse_span(edition, draft):
+    """Does draft match a consecutive slice of complete edition lines?"""
+    if not draft:
+        return False
+    return any(
+        line == draft[0] and edition[i:i + len(draft)] == draft
+        for i, line in enumerate(edition)
+    )
+
+
+def complete_source_spans(source, excerpt):
+    """Yield exact whole-word spans in whitespace-flattened source text."""
+    def word_char(char):
+        # Combining marks in decomposed Greek still belong to a word.
+        return char.isalnum() or unicodedata.category(char).startswith("M")
+
+    at = source.find(excerpt) if excerpt else -1
+    while at != -1:
+        end = at + len(excerpt)
+        cuts_start = at > 0 and word_char(source[at - 1]) and word_char(source[at])
+        cuts_end = end < len(source) and word_char(source[end - 1]) and word_char(source[end])
+        if not (cuts_start or cuts_end):
+            yield at, end
+        at = source.find(excerpt, at + 1)
+
+
+def quoted_verse_rows(page):
+    """Return the zero-based page rows that reproduce declared source verses.
+
+    Source indices count nonblank literal rows, not handout or edition
+    numbers. Align the normalized character spans, so unquoted prose can
+    reflow but a verse cannot merge, split, or share a row with prose.
+    """
+    field = "quoted_verse_source_lines"
+    if field not in page:
+        return set()
+    src = page.get("source_text")
+    numbers = page[field]
+    if (page.get("form", "prose") != "prose"
+            or not isinstance(src, str) or not src.strip()):
+        raise ValueError(f"{field} requires a prose page and literal source_text")
+    source_lines = edition_verse_lines(src)
+    if (not isinstance(numbers, list) or not numbers
+            or any(type(n) is not int or not 1 <= n <= len(source_lines) for n in numbers)
+            or numbers != sorted(set(numbers))):
+        raise ValueError(f"{field} must be increasing, distinct 1-based nonblank source rows")
+
+    source_spans = []
+    offset = 0
+    for row in source_lines:
+        source_spans.append((offset, offset + len(row)))
+        offset += len(row) + 1
+    # Match the page as a literal contiguous span before checking rows.
+    rows = [flat(line.get("text", "")) for line in page["lines"]]
+    if not rows or not all(rows):
+        raise ValueError(f"{field} cannot verify empty page rows")
+    source = " ".join(source_lines)
+    hits = complete_source_spans(source, " ".join(rows))
+    hit = next(hits, None)
+    if hit is None:
+        raise ValueError("the mixed page must be a literal span of source_text")
+    if next(hits, None) is not None:
+        raise ValueError("the mixed page occurs more than once in source_text; use a narrower source selection")
+    start, end = hit
+    page_spans = {}
+    offset = start
+    for i, row in enumerate(rows):
+        page_spans[offset, offset + len(row)] = i
+        offset += len(row) + 1
+    result = set()
+    for n in numbers:
+        a, b = source_spans[n - 1]
+        if a < end and start < b:
+            if (a, b) not in page_spans:
+                raise ValueError(f"quoted source row {n} must occupy one complete handout row")
+            result.add(page_spans[a, b])
+    return result
+
+
 def check_source_fidelity(page, report):
     """If the page carries the passage it was cut from, verify the lines still
     reproduce it exactly.
@@ -499,18 +780,48 @@ def check_source_fidelity(page, report):
     with a full stop, a clause is dropped to make the break land cleanly, a
     macron creeps into the running text. Each looks harmless and each hands the
     student a text that is not what the author wrote. Joining the lines and
-    demanding a contiguous match catches all of it.
+    demanding a contiguous match at word boundaries catches these changes.
 
     Optional, because a user may paste in lines directly with no source to
     compare against — but supply it whenever the passage came from somewhere."""
+    if "quoted_verse_source_lines" in page:
+        try:
+            quoted_verse_rows(page)
+        except ValueError as exc:
+            report.fail("quoted-verse", str(exc))
+        return
     src = page.get("source_text")
     if not src:
         report.info("No source_text supplied; text fidelity not checked.")
         return
+    if page.get("form") == "verse":
+        edition = edition_verse_lines(src)
+        draft = [flat(line.get("text", "")) for line in page["lines"]]
+        if len(edition) > 1:
+            if not matches_verse_span(edition, draft):
+                report.fail(
+                    "source-fidelity",
+                    "the verse lines do not match a consecutive span of "
+                    "complete edition lines. Preserve the source line breaks.",
+                )
+            return
+        if len(draft) > 1:
+            report.warn(
+                "verse-fidelity",
+                "source_text does not preserve verse line breaks; only the "
+                "word stream can be checked. Supply one edition line per line.",
+            )
 
     joined = flat(" ".join(l.get("text", "") for l in page["lines"]))
     source = flat(src)
-    if joined in source:
+    if next(complete_source_spans(source, joined), None) is not None:
+        return
+    if joined and joined in source:
+        report.fail(
+            "source-fidelity",
+            "the lines match source_text only inside a word. "
+            "Move the excerpt boundary so it does not cut a word in half.",
+        )
         return
 
     # locate the first divergence to make the report actionable
@@ -537,8 +848,9 @@ def check_source_fidelity(page, report):
 def check_forms_present(page, report):
     """Every form claimed to be in the passage must actually be in the passage."""
     passage = {}
-    for line in page["lines"]:
-        for surface, variants in tokenise(line.get("text", "")).items():
+    options = editorial_options(page)
+    for line in vocabulary_lines(page):
+        for surface, variants in tokenise(line.get("text", ""), **options).items():
             passage.setdefault(surface, set()).update(variants)
 
     for entry in page.get("vocabulary", []):
@@ -548,7 +860,7 @@ def check_forms_present(page, report):
             report.fail("forms-present", f"'{head}' lists no forms_in_passage")
             continue
         for form in forms:
-            if normalise(form) not in passage:
+            if normalise(matching_text(form, **options)) not in passage:
                 report.fail(
                     "forms-present",
                     f"'{head}' claims form '{form}' but it does not occur in the text",
@@ -585,7 +897,7 @@ def check_core_exclusion(page, core, tier, report):
                 report.fail(
                     "core-exclusion",
                     f"'{head}' is in the core list — students know it. "
-                    "Remove it, or give flag_reason explaining the unusual sense.",
+                    "Remove it, or give flag_reason explaining why this sense or printed form needs a gloss.",
                 )
 
 
@@ -601,13 +913,17 @@ def check_coverage(page, passage, core, report):
     if core is None:
         return
 
+    options = editorial_options(page)
+    def match_key(form):
+        return normalise(matching_text(form, **options))
+
     glossed = set()
     for entry in page.get("vocabulary", []):
         for form in entry.get("forms_in_passage") or []:
-            glossed.add(normalise(form))
+            glossed.add(match_key(form))
 
-    declared_core = {normalise(f) for f in page.get("core_forms", [])}
-    skipped = {normalise(s.get("form", "")) for s in page.get("skipped_non_core", [])}
+    declared_core = {match_key(f) for f in page.get("core_forms", [])}
+    skipped = {match_key(s.get("form", "")) for s in page.get("skipped_non_core", [])}
 
     accounted = core | declared_core | glossed | skipped
     uncovered = sorted(
@@ -641,10 +957,13 @@ def check_coverage(page, passage, core, report):
 
 
 def check_notes(page, report):
+    options = editorial_options(page)
     line_map = {}
+    literal_lines = {}
     for ln in page["lines"]:
+        literal_lines[ln["n"]] = ln.get("text", "")
         keys = set()
-        for surface, variants in tokenise(ln.get("text", "")).items():
+        for surface, variants in tokenise(ln.get("text", ""), **options).items():
             keys |= variants
         line_map[ln["n"]] = keys
     verse = page.get("form") == "verse"
@@ -666,8 +985,16 @@ def check_notes(page, report):
         # apostrophe, so δι’ became δι while the line kept δι’ and restored it
         # to διά; the anchor was rejected as absent from the line it was quoted
         # from.
-        anchor_tokens = [normalise(w) for w in re.findall(WORD_RE, anchor)]
+        anchor_tokens = [normalise(w) for w in re.findall(WORD_RE, matching_text(anchor, **options))]
         anchor_tokens = [t for t in anchor_tokens if t]
+
+        # A symbol-only anchor has no vocabulary tokens to check. Require the
+        # actual mark on the cited line instead of accepting an empty match.
+        if not anchor_tokens and (not anchor.strip() or anchor not in literal_lines[n]):
+            report.fail(
+                "note-anchor",
+                f"note on line {n} anchors to {anchor!r}, which is not printed on that line",
+            )
 
         # In prose an anchor must sit wholly on the line it cites, and one that
         # spills over is fixed by moving the chunk break. Verse has no such
@@ -703,14 +1030,14 @@ def check_notes(page, report):
 
 
 
-def first_occurrence(entry, lines):
+def first_occurrence(entry, lines, editorial_brackets=False, editorial_expansions=False):
     """Where in the passage this headword first shows up, as (line, position).
     Used for occurrence ordering; unfound entries sort last so the separate
     forms-present check is the one that reports them."""
     best = (10_000, 10_000)
-    wanted = {normalise(f) for f in entry.get("forms_in_passage") or []}
+    wanted = {normalise(matching_text(f, editorial_brackets, editorial_expansions)) for f in entry.get("forms_in_passage") or []}
     for ln in lines:
-        words = re.findall(WORD_RE, ln.get("text", ""))
+        words = re.findall(WORD_RE, matching_text(ln.get("text", ""), editorial_brackets, editorial_expansions))
         for pos, w in enumerate(words):
             key = normalise(w)
             variants = {key}
@@ -790,6 +1117,32 @@ def check_note_repeats(page, report):
                 f"'{name}' is explained {k} times on this page (lines "
                 f"{', '.join(map(str, where))}). One of them is probably a note "
                 f"that could teach something else.")
+
+
+def note_selection_problem(page):
+    """Describe a malformed optional note-selection record, if present."""
+    key = "notes_considered"
+    if key not in page:
+        return None
+    entries = page[key]
+    if not isinstance(entries, list):
+        return f"{key} must be a list of objects, or omitted."
+    for i, entry in enumerate(entries, 1):
+        label = f"{key} item {i}"
+        if not isinstance(entry, dict):
+            return f"{label} must be an object with line, construction, and severity."
+        if type(entry.get("line")) is not int or entry["line"] < 1:
+            return f"{label}: line must be a positive integer."
+        construction = entry.get("construction")
+        if not isinstance(construction, str) or not construction.strip():
+            return f"{label}: construction must be nonempty text."
+        if type(entry.get("severity")) is not int or not 1 <= entry["severity"] <= 4:
+            return f"{label}: severity must be an integer from 1 to 4."
+        if "covered_by" in entry and (
+            type(entry["covered_by"]) is not int or entry["covered_by"] < 1
+        ):
+            return f"{label}: covered_by must be a positive note line number, or omitted."
+    return None
 
 
 def check_note_selection(page, tier, report):
@@ -876,7 +1229,8 @@ def check_vocab_order(page, report):
         keys = [sort_key(e.get("headword", "")) for e in vocab]
         label = "alphabetised"
     else:
-        keys = [first_occurrence(e, page["lines"]) for e in vocab]
+        lines = vocabulary_lines(page)
+        keys = [first_occurrence(e, lines, **editorial_options(page)) for e in vocab]
         label = "in order of first appearance"
 
     if keys != sorted(keys):
@@ -976,6 +1330,56 @@ def check_confidence(page, report):
     report.info(f"{flagged} of {total} entries flagged for review.")
 
 
+def check_principal_parts(page, report):
+    """Warn about dictionary slots, not the correctness of verb forms."""
+    language = get_language()
+    for entry in page.get("vocabulary", []):
+        if entry.get("pos") != "verb":
+            continue
+        head = entry.get("headword", "<unnamed>")
+        value = entry.get("principal_parts")
+        slots = [part.strip() for part in value.split(",")] if isinstance(value, str) else []
+        expected = 5 if language == "greek" else 3
+        # Latin dictionaries often stop at the participial perfect for a
+        # deponent/semideponent (sequor, sequī, secūtus sum).
+        if language == "latin" and len(slots) == 2 and slots[1].lower().endswith(" sum"):
+            expected = 2
+        style = entry.get("principal_parts_style", "full")
+        selected = style == "selected"
+        labeled = [tuple(fragment.strip() for fragment in part.partition(":")[::2])
+                   for part in slots]
+        forms = [form for _, form in labeled] if selected else slots
+        malformed = (
+            (value is not None and (not slots or any(not label or not form
+                                                     for label, form in labeled)))
+            if selected else (len(slots) != expected or not all(slots))
+        )
+        if style not in ("full", "selected"):
+            report.warn("principal-parts", f"'{head}' has an unknown principal-parts style.")
+        elif malformed:
+            report.warn(
+                "principal-parts",
+                (f"'{head}' needs nonempty labeled selected parts (for example, aorist: ἦλθον)."
+                 if selected else
+                 f"'{head}' needs {expected} comma-separated dictionary parts "
+                 "after the headword. Mark unavailable parts instead of guessing."),
+            )
+        elif any(unicodedata.normalize("NFC", form).casefold()
+                 == unicodedata.normalize("NFC", str(head)).casefold()
+                 for form in (forms if selected else forms[:1])):
+            report.warn(
+                "principal-parts",
+                f"'{head}' repeats the headword as its next part; list only the remaining parts.",
+            )
+        elif any("?" in part for part in forms) and not (
+            entry.get("confidence") == "check-form" and entry.get("flag_reason")
+        ):
+            report.warn(
+                "principal-parts",
+                f"'{head}' has an unresolved part; add a check-form flag and reason.",
+            )
+
+
 def check_macrons(page, table, report):
     if table is None:
         report.info("Macron table absent; vowel-length checking skipped.")
@@ -1039,6 +1443,10 @@ def main():
     if not check_structure(page, report):
         print(report.render())
         return 1
+    if problem := note_selection_problem(page):
+        report.fail("note-selection", problem)
+        print(report.render())
+        return 1
 
     tier = args.tier or page.get("tier")
     tier = TIER_ALIASES.get(tier, tier)
@@ -1062,6 +1470,7 @@ def main():
     check_vocab_order(page, report)
     check_confidence(page, report)
     check_canonical(page, report)
+    check_principal_parts(page, report)
     check_macrons(page, macrons, report)
 
     if get_profile() != "classical":

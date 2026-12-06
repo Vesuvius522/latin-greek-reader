@@ -49,7 +49,17 @@ novice's vocabulary came from a classical grammar sequence. That is deliberate.
    demanding, read which measure is high: vocabulary is answerable by glossing,
    sentence length is not.
 2. **Draft** each page as JSON. Schema in `references/page-format.md`. Draft
-   pages as if each stood alone.
+   pages as if each stood alone. For a glossed verb, connect the printed form to
+   the dictionary headword. At Novice, always show or briefly explain irregular
+   forms and the stem or ending that links them to the headword. At Reader use
+   either the conventional list or a shorter entry, as useful. At Scholar
+   include only the link needed to recognise the form. For sparse or dialectal
+   verbs, prefer `"principal_parts_style": "selected"`: label relevant attested
+   parts (for example, `aorist: εἷλον`), or explain the form without a parts list
+   when that is enough. Keep the English sense separate from the forms. Do not
+   duplicate the headword or invent parts. If a slot is shown, use a dash for a
+   known absence and `?` with a reason for uncertainty in review; students see
+   a dash for either. Do not pad entries with dashes or add a dash legend.
 3. **Verify.** `verify_page.py page.json`. Fix every FAIL.
 4. **Fresh eyes.** Reread the page against the Latin alone, not against your own
    reasoning — reasoning produces agreement, the artifact produces evaluation.

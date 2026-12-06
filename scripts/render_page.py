@@ -12,21 +12,28 @@ Pass --student to strip the markers for the classroom version.
 
 import argparse
 import json
+import re
+from html import escape as html_escape
 import sys
 from pathlib import Path
+
+from note_headings import punctuate_heading
+from principal_parts import display_parts, placeholder_legend
+from pos_labels import display_pos
+from verify_page import complete_source_spans, ends_sentence, flat, quoted_verse_rows
 
 MARKER = "\u26a0"  # warning sign
 
 
 def fmt_vocab(entry, student):
     head = entry.get("headword", "")
-    parts = entry.get("principal_parts")
+    parts = display_parts(entry, student)
     lemma = f"**{head}**"
     if parts:
         lemma += f", {parts}"
-    pos = entry.get("pos", "")
+    pos = display_pos(entry.get("pos"))
     if pos:
-        lemma += f" *{pos[:4]}.*"
+        lemma += f" *{pos}*"
 
     gloss = entry.get("gloss", "")
     if not student and entry.get("confidence", "high") != "high":
@@ -34,15 +41,44 @@ def fmt_vocab(entry, student):
     return f"| {lemma} | {gloss} |"
 
 
+def edition_text(text):
+    """Keep editorial angle brackets visible in rendered Markdown."""
+    return text.replace("<", "&lt;").replace(">", "&gt;")
+
+
 def fmt_note(note, student):
-    anchor = note.get("anchor", "")
+    anchor = edition_text(note.get("anchor", ""))
     body = note.get("text", "")
-    construction = note.get("construction")
+    construction = punctuate_heading(note.get("construction"))
     if construction:
-        body = f"*{construction}.* {body}"
+        body = f"*{construction}* {body}"
     if not student and note.get("confidence", "high") != "high":
         body = f"{MARKER} {body} — *{note.get('flag_reason', '')}*"
     return f"| **{note.get('line')}** {anchor} | {body} |"
+
+
+def continuation_cues(page):
+    """Label a standalone page from its unique location in the supplied source.
+
+    A Markdown page has no assembled-handout context. It can describe a break
+    without promising that a previous or next page actually exists.
+    """
+    source = flat(page.get("source_text") or "")
+    excerpt = flat(" ".join(line.get("text", "") for line in page.get("lines", [])))
+    matches = complete_source_spans(source, excerpt)
+    span = next(matches, None)
+    if span is None or next(matches, None) is not None:
+        return None, None
+
+    start, end = span
+    language = page.get("language") or "latin"
+    incoming = outgoing = None
+    previous = source[:start].rstrip()
+    if previous and not ends_sentence(previous, language):
+        incoming = "This page starts mid-sentence."
+    if end < len(source) and source[end] == " " and not ends_sentence(excerpt, language):
+        outgoing = "The sentence continues in the source."
+    return incoming, outgoing
 
 
 def render(page, student=False):
@@ -54,15 +90,45 @@ def render(page, student=False):
 
     out.append("## Text")
     out.append("")
-    for line in page.get("lines", []):
-        out.append(f"{line['n']:>3}  {line.get('text','')}")
-        out.append("")
+    incoming, outgoing = continuation_cues(page)
+    if incoming:
+        out.extend((f"*{incoming}*", ""))
+
+    def format_speaker(label):
+        return re.sub(r"([\\*_`\[\]])", r"\\\1", html_escape(label, quote=False))
+
+    quoted = quoted_verse_rows(page)
+    for i, line in enumerate(page.get("lines", [])):
+        if label := line.get("stanza"):
+            out.extend([f"**{format_speaker(label)}**", ""])
+        if parts := line.get("parts"):
+            for i, part in enumerate(parts):
+                number = f'{line["n"]:>3}  ' if i == 0 else ""
+                label = part.get("speaker")
+                cue = f"**{format_speaker(label)}:** " if label else ""
+                out.extend([f'{number}{cue}{edition_text(part["text"])}', ""])
+            continue
+        if label := line.get("speaker"):
+            out.extend([f"**{format_speaker(label)}**", ""])
+        if i in quoted:
+            out.append(f"> {line['n']}  {edition_text(line.get('text', ''))}  ")
+            if i + 1 not in quoted:
+                out.append("")
+        else:
+            out.append(f"{line['n']:>3}  {edition_text(line.get('text', ''))}")
+            out.append("")
+
+    if outgoing:
+        out.extend((f"*{outgoing}*", ""))
 
     out.append("## Vocabulary")
     out.append("")
+    vocabulary = page.get("vocabulary", [])
+    if not student and (legend := placeholder_legend(vocabulary)):
+        out.extend((f"*{legend}*", ""))
     out.append("| | |")
     out.append("|---|---|")
-    for entry in page.get("vocabulary", []):
+    for entry in vocabulary:
         out.append(fmt_vocab(entry, student))
     out.append("")
 
@@ -91,8 +157,7 @@ def render(page, student=False):
         out.append("")
         out.append(
             "*Drafted automatically. Vocabulary senses, morphology, and grammatical "
-            "claims have not been verified by any tool and need a Latinist's eye "
-            "before this reaches students.*"
+            "claims still need expert review before this reaches students.*"
         )
         out.append("")
         out.append(

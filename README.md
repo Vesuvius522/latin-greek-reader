@@ -43,6 +43,7 @@ Expect to review the glosses and notes at every setting.
 | Greek · Koine (`koine`) | Vocabulary matching tested on John and Hebrews. The evidence is strongest for New Testament Greek. Check other genres and any forms the tool may have treated as already known. |
 | Greek · Ionic (`ionic`) | Includes spelling rules and attested forms drawn from Herodotus. It needs more testing on complete handouts and across Ionic authors. |
 | Greek · Homeric (`homeric`) | Early tests on the opening of the *Iliad* found many unmatched forms. This remains one of the settings most in need of testing and refinement. Check epic vocabulary, forms, and metre closely. |
+| Greek · Learned Byzantine (`medieval`) | Attic matching and vocabulary as a starting point, tested on Anna Komnene’s *Alexiad*. This is not a dedicated Byzantine lexicon or a profile for vernacular Greek. |
 
 The [Latin vocabulary notes](references/vocabulary-lists.md),
 [spelling notes](references/orthography.md), and [Greek notes](references/greek.md)
